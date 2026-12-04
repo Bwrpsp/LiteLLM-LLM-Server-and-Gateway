@@ -21,10 +21,6 @@ RUN git init -q . \
 	&& git checkout -q --detach FETCH_HEAD \
 	&& rm -rf .git
 
-RUN --mount=type=cache,target=/root/.cache/pip \
-	python3 -m venv .venv \
-	&& .venv/bin/pip install -r requirements.txt
-
 RUN --mount=type=cache,target=/root/.cache/ccache \
 	ulimit -s unlimited && \
 	export CCACHE_MAXSIZE=20G && \
@@ -42,6 +38,10 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
 	-DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
 	-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
 	&& cmake --build build -j"${MAX_JOBS}"
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+	python3 -m venv .venv \
+	&& .venv/bin/pip install --no-cache-dir -r requirements.txt
 
 FROM nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
 
@@ -65,7 +65,7 @@ COPY --from=builder /opt/basalt/LICENSE \
 
 ENV HOME=/data \
 	PYTHONUNBUFFERED=1 \
-	PATH=/opt/basalt/bin:$PATH
+	PATH=/opt/basalt/.venv/bin:/opt/basalt/bin:$PATH
 
 EXPOSE 8080
 ENTRYPOINT ["basalt", "serve", "--config", "/data/basalt_config.json", "--host", "0.0.0.0"]
