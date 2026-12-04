@@ -110,7 +110,18 @@ To pin a release, set `BASALT_VERSION` in the environment when building, for exa
 ./update.sh --release        # back to the release archive
 ```
 
-The build compiles the engine on the CUDA devel image, so it takes longer and needs more disk than the release image. `BASALT_GIT_REF` picks the ref, `BASALT_GIT_REPO` defaults to the project repository, and `BASALT_MODELS` (default `all`) limits which architectures are compiled, such as `BASALT_MODELS=qwen35 ./update.sh --git`.
+The build compiles the engine on the CUDA devel image, so it takes longer and needs more disk than the release image. `BASALT_GIT_REF` picks the ref and `BASALT_GIT_REPO` defaults to the project repository.
+
+By default the build compiles every model Basalt ships. `--model` limits it to the ones you need, which makes the build faster and smaller:
+
+```bash
+./update.sh --git --model qwen4exp               # one model
+./update.sh --git --model qwen4exp,deepseek41    # several models
+./update.sh --git --model all                    # every model (default)
+./update.sh --model-list                         # print the available models
+```
+
+The choice is stored as `BASALT_MODELS` in `.env`, so a later `./update.sh` keeps it. `--model` only applies to git builds.
 
 ## Update
 

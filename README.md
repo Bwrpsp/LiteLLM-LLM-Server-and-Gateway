@@ -93,6 +93,7 @@ docker compose up -d             # restarts with the new image
 ```bash
 cd inference/basalt
 ./update.sh                      # rebuilds from the newest release; --git builds from source
+./update.sh --git --model qwen4exp   # git build that compiles only one model
 docker compose up -d             # restarts with the new image
 ```
 
