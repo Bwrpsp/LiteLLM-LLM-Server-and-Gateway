@@ -26,18 +26,26 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
 	export CCACHE_MAXSIZE=20G && \
 	export CCACHE_COMPRESS=1 && \
 	export CCACHE_SLOPPINESS=include_file_mtime,time_macros && \
-	MAX_JOBS=$(( $(nproc) < 6 ? $(nproc) : 6 )) && \
-	NVCC_THREADS=$(( $(nproc) / MAX_JOBS )) && \
-	NVCC_THREADS=$(( NVCC_THREADS < 1 ? 1 : NVCC_THREADS )) && \
+	TOTAL_CPUS=$(nproc) && \
+	CGROUP_MEM=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo "max") && \
+	if [ "$CGROUP_MEM" != "max" ] && [ -n "$CGROUP_MEM" ]; then \
+	AVAIL_MEM_GB=$(( CGROUP_MEM / 1024 / 1024 / 1024 )); \
+	else \
+	AVAIL_MEM_GB=$(awk '/MemAvailable/ {print int($2/1024/1024)}' /proc/meminfo); \
+	fi && \
+	MEM_BOUND_JOBS=$(( AVAIL_MEM_GB * 10 / 25 )) && \
+	[ "$MEM_BOUND_JOBS" -lt 1 ] && MEM_BOUND_JOBS=1 && \
+	CUDA_JOBS=$(( TOTAL_CPUS < MEM_BOUND_JOBS ? TOTAL_CPUS : MEM_BOUND_JOBS )) && \
 	cmake -S . -B build -G Ninja \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DBASALT_MODELS="${BASALT_MODELS}" \
 	-DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCH}" \
-	-DCMAKE_CUDA_FLAGS="--threads ${NVCC_THREADS}" \
+	-DCMAKE_JOB_POOLS="cuda=${CUDA_JOBS};cpp=${TOTAL_CPUS}" \
+	-DCMAKE_JOB_POOL_COMPILE=cpp \
+	-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
 	-DCMAKE_C_COMPILER_LAUNCHER=ccache \
 	-DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-	-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
-	&& cmake --build build -j"${MAX_JOBS}"
+	&& cmake --build build -j"${TOTAL_CPUS}"
 
 RUN --mount=type=cache,target=/root/.cache/pip \
 	python3 -m venv .venv \
