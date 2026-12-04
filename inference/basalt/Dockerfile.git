@@ -1,49 +1,46 @@
-# Builds Basalt from its git repository instead of a release archive.
-# Selected by ./update.sh --git, which sets BASALT_DOCKERFILE in .env.
-# Same two-stage shape as the upstream Dockerfile: compile on the CUDA devel
-# image, ship the binaries, server and venv on the runtime image.
-
+# syntax=docker/dockerfile:1
 ARG CUDA_TAG=13.4.3
 
-# ------------------------------------------------------------------ build stage
 FROM nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04 AS builder
 
-# A branch, tag or commit. Override with --git REF or BASALT_GIT_REF.
 ARG BASALT_GIT_REPO=https://github.com/jesdga95/basalt.git
 ARG BASALT_GIT_REF=main
-# cmake -DBASALT_MODELS: "all", or a semicolon list such as qwen35.
 ARG BASALT_MODELS=all
 
-RUN apt-get update \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates cmake git python3 python3-venv \
-    && rm -rf /var/lib/apt/lists/*
+        ca-certificates ccache cmake git python3 python3-venv
 
 WORKDIR /opt/basalt
 RUN git init -q . \
     && git remote add origin "${BASALT_GIT_REPO}" \
     && git fetch -q --depth 1 origin "${BASALT_GIT_REF}" \
-    && git checkout -q --detach FETCH_HEAD
+    && git checkout -q --detach FETCH_HEAD \
+    && rm -rf .git
 
-RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" \
-    && cmake --build build -j"$(nproc)" \
-    && python3 -m venv .venv \
-    && .venv/bin/pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python3 -m venv .venv \
+    && .venv/bin/pip install -r requirements.txt
 
-# ----------------------------------------------------------------- final stage
+# Keeps source rebuilds cheap even though update.sh builds with --no-cache.
+RUN --mount=type=cache,target=/root/.cache/ccache \
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" \
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
+    && cmake --build build -j"$(nproc)"
+
 FROM nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
 
-# The base carries the CUDA runtime and cuBLAS, the only CUDA libraries the
-# engine links. python3 is what the venv's python points at.
-RUN apt-get update \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates python3 \
-    && rm -rf /var/lib/apt/lists/*
+        ca-certificates python3
 
 WORKDIR /opt/basalt
-
-# The runtime tree: the binaries, the server and the tools it imports, the data/
-# the engine reads, the venv, and the licences.
 COPY --from=builder /opt/basalt/.venv            /opt/basalt/.venv
 COPY --from=builder /opt/basalt/bin              /opt/basalt/bin
 COPY --from=builder /opt/basalt/serve            /opt/basalt/serve
