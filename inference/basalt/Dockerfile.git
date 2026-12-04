@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 	--mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
 	apt-get update \
 	&& apt-get install -y --no-install-recommends \
-	ca-certificates ccache cmake git python3 python3-venv
+	ca-certificates ccache cmake gcc g++ git ninja-build python3 python3-venv
 
 WORKDIR /opt/basalt
 RUN git init -q . \
