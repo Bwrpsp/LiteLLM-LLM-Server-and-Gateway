@@ -2,6 +2,12 @@ services:
   basalt:
     build:
       context: .
+      dockerfile: ${BASALT_DOCKERFILE:-Dockerfile}
+      args:
+        BASALT_VERSION: ${BASALT_VERSION:-latest}
+        BASALT_GIT_REPO: ${BASALT_GIT_REPO:-https://github.com/jesdga95/basalt.git}
+        BASALT_GIT_REF: ${BASALT_GIT_REF:-main}
+        BASALT_MODELS: ${BASALT_MODELS:-all}
     image: basalt:local
     container_name: basalt
     restart: unless-stopped

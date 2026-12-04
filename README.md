@@ -92,7 +92,7 @@ docker compose up -d             # restarts with the new image
 
 ```bash
 cd inference/basalt
-./update.sh                      # rebuilds the Basalt image from the pinned release
+./update.sh                      # rebuilds from the newest release; --git builds from source
 docker compose up -d             # restarts with the new image
 ```
 

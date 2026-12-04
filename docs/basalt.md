@@ -7,7 +7,7 @@ Project: [jesdga95/basalt](https://github.com/jesdga95/basalt)
 
 ## Requirements
 
-Basalt is installed from the latest release (v0.5.6) of its project. The image downloads that release. Nothing is compiled.
+Basalt is installed from the newest release of its project at build time. `update.sh --git` builds it from source instead. The release image downloads that release; nothing is compiled.
 
 | Item | Need |
 |---|---|
@@ -90,9 +90,27 @@ Basalt can list more than one model. Only one model is loaded at a time.
 
 ## Version
 
-The version is set by `BASALT_VERSION` in `inference/basalt/Dockerfile`.
-To move to a newer release, change that value, then run `update.sh`.
-After that, run `docker compose up -d` to start the new image.
+The image is built from one of two sources, recorded in `inference/basalt/.env` as `BASALT_DOCKERFILE`:
+
+- `Dockerfile` (default) installs a release archive. `BASALT_VERSION` defaults to `latest`, and the build resolves that to the newest GitHub release.
+- `Dockerfile.git` clones the repository, checks out `BASALT_GIT_REF`, and compiles it.
+
+To pin a release, set `BASALT_VERSION` in the environment when building, for example `BASALT_VERSION=0.6.2 docker compose build`, or change the default in `inference/basalt/Dockerfile`.
+
+`docker compose build` reuses cached image layers, so it can keep an older release. To pick up a new one, run `update.sh`, which rebuilds without the cache.
+
+## Git builds
+
+`update.sh --git` builds from the repository instead of a release archive:
+
+```bash
+./update.sh --git            # main
+./update.sh --git v0.6.2     # a tag, branch or full commit
+./update.sh                  # keep the recorded source
+./update.sh --release        # back to the release archive
+```
+
+The build compiles the engine on the CUDA devel image, so it takes longer and needs more disk than the release image. `BASALT_GIT_REF` picks the ref, `BASALT_GIT_REPO` defaults to the project repository, and `BASALT_MODELS` (default `all`) limits which architectures are compiled, such as `BASALT_MODELS=qwen35 ./update.sh --git`.
 
 ## Update
 
@@ -101,6 +119,8 @@ cd inference/basalt
 ./update.sh
 docker compose up -d
 ```
+
+`update.sh` rebuilds the image from the recorded source. `docker compose up -d` then starts it.
 
 ## Links
 
