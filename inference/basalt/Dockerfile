@@ -15,7 +15,7 @@ WORKDIR /opt
 RUN set -eu; \
     version="$BASALT_VERSION"; \
     if [ "$version" = "latest" ]; then \
-      version="$(curl -fsSL -o /dev/null -w '%{redirect_url}' https://github.com/jesdga95/basalt/releases/latest)"; \
+      version="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/jesdga95/basalt/releases/latest)"; \
       version="${version##*/tag/v}"; \
     fi; \
     case "$version" in \
