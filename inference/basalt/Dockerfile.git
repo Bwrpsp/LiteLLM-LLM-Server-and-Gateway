@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1
+ARG CUDA_TAG=13.4.3
+
+FROM nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04 AS builder
+
+ARG BASALT_GIT_REPO=https://github.com/jesdga95/basalt.git
+ARG BASALT_GIT_REF=main
+ARG BASALT_MODELS=all
+ARG CUDA_ARCH="120"
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+	--mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+	apt-get update \
+	&& apt-get install -y --no-install-recommends \
+	ca-certificates ccache cmake gcc g++ git ninja-build python3 python3-venv
+
+WORKDIR /opt/basalt
+RUN git init -q . \
+	&& git remote add origin "${BASALT_GIT_REPO}" \
+	&& git fetch -q --depth 1 origin "${BASALT_GIT_REF}" \
+	&& git checkout -q --detach FETCH_HEAD \
+	&& rm -rf .git
+
+RUN --mount=type=cache,target=/root/.cache/ccache \
+	ulimit -s unlimited && \
+	export CCACHE_MAXSIZE=20G && \
+	export CCACHE_COMPRESS=1 && \
+	export CCACHE_SLOPPINESS=include_file_mtime,time_macros && \
+	TOTAL_CPUS=$(nproc) && \
+	CGROUP_MEM=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo "max") && \
+	if [ "$CGROUP_MEM" != "max" ] && [ -n "$CGROUP_MEM" ]; then \
+	AVAIL_MEM_GB=$(( CGROUP_MEM / 1024 / 1024 / 1024 )); \
+	else \
+	AVAIL_MEM_GB=$(awk '/MemAvailable/ {print int($2/1024/1024)}' /proc/meminfo); \
+	fi && \
+	MEM_BOUND_JOBS=$(( AVAIL_MEM_GB * 10 / 25 )) && \
+	[ "$MEM_BOUND_JOBS" -lt 1 ] && MEM_BOUND_JOBS=1 && \
+	CUDA_JOBS=$(( TOTAL_CPUS < MEM_BOUND_JOBS ? TOTAL_CPUS : MEM_BOUND_JOBS )) && \
+	cmake -S . -B build -G Ninja \
+	-DCMAKE_BUILD_TYPE=Release \
+	-DBASALT_MODELS="${BASALT_MODELS}" \
+	-DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCH}" \
+	-DCMAKE_JOB_POOLS="cuda=${CUDA_JOBS};cpp=${TOTAL_CPUS}" \
+	-DCMAKE_JOB_POOL_COMPILE=cpp \
+	-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
+	-DCMAKE_C_COMPILER_LAUNCHER=ccache \
+	-DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+	&& cmake --build build -j"${TOTAL_CPUS}"
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+	python3 -m venv .venv \
+	&& .venv/bin/pip install --no-cache-dir -r requirements.txt
+
+FROM nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+	--mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+	apt-get update \
+	&& apt-get install -y --no-install-recommends \
+	ca-certificates python3
+
+WORKDIR /opt/basalt
+COPY --from=builder /opt/basalt/.venv            /opt/basalt/.venv
+COPY --from=builder /opt/basalt/bin              /opt/basalt/bin
+COPY --from=builder /opt/basalt/serve            /opt/basalt/serve
+COPY --from=builder /opt/basalt/tools            /opt/basalt/tools
+COPY --from=builder /opt/basalt/data             /opt/basalt/data
+COPY --from=builder /opt/basalt/requirements.txt \
+	/opt/basalt/requirements.txt
+COPY --from=builder /opt/basalt/LICENSE \
+	/opt/basalt/THIRD_PARTY_LICENSES \
+	/opt/basalt/
+
+ENV HOME=/data \
+	PYTHONUNBUFFERED=1 \
+	PATH=/opt/basalt/.venv/bin:/opt/basalt/bin:$PATH
+
+EXPOSE 8080
+ENTRYPOINT ["basalt", "serve", "--config", "/data/basalt_config.json", "--host", "0.0.0.0"]
