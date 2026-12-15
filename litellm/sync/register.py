@@ -1,4 +1,4 @@
-"""Phase 2: register discovered models that the gateway does not know yet.
+"""Phase 2: register new discovered models and refresh the info of known ones.
 
 Usage: register.py DISCOVERED_JSON
 Env: GATEWAY_URL, GATEWAY_WAIT_TIMEOUT, LITELLM_MASTER_KEY
@@ -61,6 +61,59 @@ def model_body(entry):
     }
 
 
+def fetch_known_info(base_url, master_key):
+    """Map model name -> (DB id, model_info) for the gateway's DB models."""
+    status, text = call(base_url, master_key, "GET", "/model/info")
+    if status != 200:
+        raise RuntimeError(f"/model/info -> {status}")
+    known = {}
+    for item in json.loads(text).get("data", []):
+        info_ = item.get("model_info") or {}
+        name = item.get("model_name")
+        if name and info_.get("id") and info_.get("db_model"):
+            known[name] = (info_["id"], info_)
+    return known
+
+
+def changed_keys(wanted, current):
+    return [key for key, value in wanted.items() if current.get(key) != value]
+
+
+def update_one(entry, model_id, base_url, master_key):
+    body = {"model_info": entry["info"]}
+    status, text = call(base_url, master_key, "PATCH",
+                        f"/model/{model_id}/update", body)
+    if SUCCESS_MIN <= status < SUCCESS_MAX:
+        return True
+    warn(f"updating {entry['name']} -> {status}: {text[:200]}")
+    return False
+
+
+def update_all(entries, base_url, master_key):
+    """Push changed info (such as a new context size) to models registered earlier."""
+    try:
+        known = fetch_known_info(base_url, master_key)
+    except Exception as e:
+        warn(f"cannot read gateway /model/info ({e}); skipping updates")
+        return
+    updated = 0
+    for entry in entries:
+        match = known.get(entry["name"])
+        if not match:
+            continue
+        model_id, current = match
+        keys = changed_keys(entry["info"], current)
+        if not keys:
+            continue
+        try:
+            if update_one(entry, model_id, base_url, master_key):
+                info(f"updated {entry['name']} ({', '.join(keys)})")
+                updated += 1
+        except Exception as e:
+            warn(f"updating {entry['name']} failed ({e})")
+    info(f"updated {updated} existing model(s) via API")
+
+
 def register_all(entries, existing, base_url, master_key):
     added = 0
     for entry in entries:
@@ -100,6 +153,7 @@ def main():
     existing = wait_for_api(base_url, master_key, wait_timeout)
     if existing is None:
         return
+    update_all(entries, base_url, master_key)
     register_all(entries, existing, base_url, master_key)
 
 
