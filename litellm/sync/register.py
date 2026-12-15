@@ -1,4 +1,6 @@
-"""Phase 2: register new discovered models and refresh the info of known ones.
+"""Phase 2: register new discovered models and refresh the info of enabled known ones.
+
+Disabled (blocked) models count as known, so they are never re-added or changed.
 
 Usage: register.py DISCOVERED_JSON
 Env: GATEWAY_URL, GATEWAY_WAIT_TIMEOUT, LITELLM_MASTER_KEY
@@ -62,7 +64,7 @@ def model_body(entry):
 
 
 def fetch_known_info(base_url, master_key):
-    """Map model name -> (DB id, model_info) for the gateway's DB models."""
+    """Map model name -> (DB id, model_info) for every gateway model, disabled ones included."""
     status, text = call(base_url, master_key, "GET", "/model/info")
     if status != 200:
         raise RuntimeError(f"/model/info -> {status}")
@@ -70,7 +72,7 @@ def fetch_known_info(base_url, master_key):
     for item in json.loads(text).get("data", []):
         info_ = item.get("model_info") or {}
         name = item.get("model_name")
-        if name and info_.get("id") and info_.get("db_model"):
+        if name and info_.get("id"):
             known[name] = (info_["id"], info_)
     return known
 
@@ -89,19 +91,20 @@ def update_one(entry, model_id, base_url, master_key):
     return False
 
 
-def update_all(entries, base_url, master_key):
-    """Push changed info (such as a new context size) to models registered earlier."""
-    try:
-        known = fetch_known_info(base_url, master_key)
-    except Exception as e:
-        warn(f"cannot read gateway /model/info ({e}); skipping updates")
-        return
+def is_disabled(model_info):
+    return bool(model_info.get("blocked"))
+
+
+def update_all(entries, known, base_url, master_key):
+    """Push changed info (such as a new context size) to enabled models registered earlier."""
     updated = 0
     for entry in entries:
         match = known.get(entry["name"])
         if not match:
             continue
         model_id, current = match
+        if is_disabled(current):
+            continue
         keys = changed_keys(entry["info"], current)
         if not keys:
             continue
@@ -150,11 +153,15 @@ def main():
         error("LITELLM_MASTER_KEY not set; cannot register models via API")
         return
 
-    existing = wait_for_api(base_url, master_key, wait_timeout)
-    if existing is None:
+    if wait_for_api(base_url, master_key, wait_timeout) is None:
         return
-    update_all(entries, base_url, master_key)
-    register_all(entries, existing, base_url, master_key)
+    try:
+        known = fetch_known_info(base_url, master_key)
+    except Exception as e:
+        warn(f"cannot read gateway /model/info ({e}); skipping sync so disabled models are not re-added")
+        return
+    update_all(entries, known, base_url, master_key)
+    register_all(entries, set(known), base_url, master_key)
 
 
 if __name__ == "__main__":
